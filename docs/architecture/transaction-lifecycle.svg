@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1200" role="img" aria-labelledby="title desc">
 <title id="title">Basic Rollup: transaction lifecycle</title>
-<desc id="desc">One v1 SOL transfer: the client fetches a blockhash, signs a v1 transfer and posts it to /submit_transaction. The sequencer runs decode, validate, load, budget, process and commit, each with the Solana Mainnet limits it enforces and the HTTP status returned when it refuses. The result is a state change, a receipt and, planned, settlement on a cluster.</desc>
+<desc id="desc">One v1 SOL transfer: the client fetches a blockhash, signs a v1 transfer and posts it to /submit_transaction. The sequencer runs decode, validate, load, budget, process and commit, each with the Solana Mainnet limits it enforces and the HTTP status returned when it refuses. The result is a state change, a receipt and, when configured, settlement on a cluster.</desc>
 <style><![CDATA[
 @font-face{font-family:Inter;src:local("Inter"),url("fonts/inter.woff2") format("woff2");font-weight:100 900;font-display:swap}
 :root{--bg:#f3f2eb;--panel:#faf8f1;--raised:#e9ede4;--line:#c3cdbf;--text:#243c32;--muted:#53685d;--subtle:#879e8d;--tag:#53685d;--accent:#187c5b;--accent-text:#196647;--accent-tint:rgba(52,215,161,.13);--accent-line:rgba(24,124,91,.42);--boundary:rgba(52,215,161,.045);--amber:#875c0d;--amber-text:#835716;--amber-tint:#fbedcc;--amber-line:#d9a441;--l1:#e7ebe2;--coral:#871f0d;--coral-tint:rgba(255,90,61,.09);--coral-line:rgba(135,31,13,.32);--sans:Inter,Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--bg)}
@@ -279,19 +279,19 @@ text{font-family:var(--sans);fill:var(--text)}
 <text class="code text-t" x="520" y="1126" font-size="12" xml:space="preserve">}</text>
 <rect class="panel" x="960" y="940" width="440" height="210" rx="3"/>
 <text class="eyebrow" x="980" y="966">SETTLEMENT</text>
-<text class="body" x="980" y="992">Today every receipt carries</text>
+<text class="body" x="980" y="992">Without settlement every receipt carries</text>
 <text class="code accent-t" x="980" y="1012">settlement: "not_configured"</text>
 <rect class="planned" x="980" y="1028" width="400" height="106" rx="3"/>
-<text class="eyebrow amber-t" x="996" y="1050">PLANNED · MECHANISM NOT DECIDED</text>
-<text class="small" x="996" y="1072">Preferred direction: a devnet program takes control of</text>
-<text class="small" x="996" y="1089">the accounts while the rollup uses them, locking them on</text>
-<text class="small" x="996" y="1106">the cluster, and moves the final lamports between them at</text>
-<text class="small" x="996" y="1123">settlement. Until then nothing is written back or locked.</text>
+<text class="eyebrow amber-t" x="996" y="1050">OPTIONAL · CONFIGURED OR NOT</text>
+<text class="small" x="996" y="1072">With settlement configured, a devnet program holds the</text>
+<text class="small" x="996" y="1089">committed wallets' lamports in a treasury, and the rollup</text>
+<text class="small" x="996" y="1106">uses only committed accounts. On exit it moves the final</text>
+<text class="small" x="996" y="1123">balance back and returns the wallet to System ownership.</text>
 <text class="small" x="40" y="1182">Numbers from README.md and the source. HTTP statuses from frontend.rs.</text>
 <path class="edge" d="M1120 1178H1156"/>
 <text class="small" x="1164" y="1182">flow</text>
 <rect class="fail" x="1206" y="1170" width="24" height="14" rx="3"/>
 <text class="small" x="1238" y="1182">refused</text>
 <rect class="planned" x="1300" y="1170" width="24" height="14" rx="3"/>
-<text class="small" x="1332" y="1182">planned</text>
+<text class="small" x="1332" y="1182">optional settlement</text>
 </svg>

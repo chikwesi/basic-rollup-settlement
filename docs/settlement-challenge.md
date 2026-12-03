@@ -91,3 +91,30 @@ have a first design of your own, and note where your decisions differ.
 
 Keep it small. A complete solution, including its test, fits in under a thousand
 lines.
+
+## Implemented design
+
+This repository uses the trusted-sequencer option. The Anchor program under
+`programs/settlement_program/` stores the
+sequencer key in a config PDA, holds committed SOL in a treasury PDA, and creates a
+commitment PDA for each wallet. A wallet signs a System `Assign` instruction and the
+program's `commit` instruction in one transaction. The program moves the wallet's
+spendable lamports into the treasury and leaves the zero-data rent reserve on the
+wallet address.
+
+The rollup executes transfers against local copies of committed wallets. When a
+wallet exits, the sequencer submits `exit(wallet, final_balance)`. The program checks
+the sequencer, commitment, wallet identity, treasury, and available lamports. It
+pays the final balance to the same wallet address and assigns that zero-data account
+back to the System Program. A separate System-owned settlement payer pays cluster
+fees.
+
+The program cannot prove that `final_balance` is the rollup's true balance because
+the rollup database is in memory and no proof system is implemented. The sequencer
+is trusted for this exercise. A restart may lose local execution state and leave
+committed funds waiting for sequencer recovery.
+
+The nine decisions and their trade-offs are answered in
+[settlement-decisions.md](settlement-decisions.md). `cargo xtask settlement` proves the
+flow on a local validator, including exact fees and the refusal of an uncommitted
+transfer, an uncommitted exit and an unauthorized exit.

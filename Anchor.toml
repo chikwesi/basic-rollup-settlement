@@ -1,0 +1,13 @@
+[toolchain]
+anchor_version = "1.1.2"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+settlement_program = "Ee9nmQjTQUwu3axsYDmLG7HwxMmevTMxKsMx2bRbdnss"
+
+[provider]
+cluster = "Localnet"
+wallet = "~/.config/solana/id.json"

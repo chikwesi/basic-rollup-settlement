@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1160" role="img" aria-labelledby="title desc">
 <title id="title">Basic Rollup: system architecture</title>
-<desc id="desc">rollup_client signs v1 transactions and sends them over HTTP to rollup_core. Inside rollup_core the HTTP frontend passes each request to the sequencer over an mpsc channel. The sequencer runs six phases (decode, validate, load, budget, process, commit) and alone owns RollupDB, which holds accounts, transactions and resolved addresses. RollupDB pulls unseen accounts from a Solana cluster with getMultipleAccounts. The settlement boundary reports not_configured; settlement through a devnet program is planned and its mechanism is not decided.</desc>
+<desc id="desc">rollup_client signs v1 transactions and sends them over HTTP to rollup_core. Inside rollup_core the HTTP frontend passes each request to the sequencer over an mpsc channel. The sequencer runs six phases (decode, validate, load, budget, process, commit) and alone owns RollupDB, which holds accounts, transactions and resolved addresses. RollupDB pulls unseen accounts from a Solana cluster with getMultipleAccounts. The settlement boundary is optional: without configuration it reports not_configured; with configuration it reports configured and committed wallets can exit through an Anchor treasury program on a cluster.</desc>
 <style><![CDATA[
 @font-face{font-family:Inter;src:local("Inter"),url("fonts/inter.woff2") format("woff2");font-weight:100 900;font-display:swap}
 :root{--bg:#f3f2eb;--panel:#faf8f1;--raised:#e9ede4;--line:#c3cdbf;--text:#243c32;--muted:#53685d;--subtle:#879e8d;--tag:#53685d;--accent:#187c5b;--accent-text:#196647;--accent-tint:rgba(52,215,161,.13);--accent-line:rgba(24,124,91,.42);--boundary:rgba(52,215,161,.045);--amber:#875c0d;--amber-text:#835716;--amber-tint:#fbedcc;--amber-line:#d9a441;--l1:#e7ebe2;--sans:Inter,Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--bg)}
@@ -181,11 +181,11 @@ text{font-family:var(--sans);fill:var(--text)}
 <rect class="panel" x="1130" y="640" width="240" height="190" rx="3"/>
 <text class="eyebrow" x="1150" y="668">SETTLE.RS</text>
 <text class="h3" x="1150" y="694">Settlement boundary</text>
-<text class="code-s text-t" x="1150" y="718">SettlementStatus::NotConfigured</text>
-<text class="small" x="1150" y="744">Every receipt reports</text>
+<text class="code-s text-t" x="1150" y="718">Configured | NotConfigured</text>
+<text class="small" x="1150" y="744">Without settlement, receipts report</text>
 <text class="code-s accent-t" x="1150" y="762">settlement: "not_configured"</text>
-<text class="small" x="1150" y="788">No settlement program, escrow</text>
-<text class="small" x="1150" y="806">or bridge yet.</text>
+<text class="small" x="1150" y="788">With it, committed wallets</text>
+<text class="small" x="1150" y="806">transact and can exit.</text>
 
 <!-- Links to the cluster -->
 <path class="edge" d="M900 910V832" marker-end="url(#a-accent)"/>
@@ -194,7 +194,7 @@ text{font-family:var(--sans);fill:var(--text)}
 <path class="edge-planned" d="M1250 830V908" marker-end="url(#a-amber)"/>
 <text class="label amber-t" x="1240" y="882" text-anchor="end">settlement</text>
 <rect class="pill-planned" x="1260" y="870" width="66" height="18" rx="3"/>
-<text class="label strong amber-t" x="1293" y="883" text-anchor="middle" font-size="9.5" letter-spacing=".12em">PLANNED</text>
+<text class="label strong amber-t" x="1293" y="883" text-anchor="middle" font-size="9.5" letter-spacing=".12em">OPTIONAL</text>
 
 <!-- Solana cluster (L1) -->
 <rect class="l1" x="40" y="910" width="1360" height="190" rx="3"/>
@@ -220,19 +220,19 @@ text{font-family:var(--sans);fill:var(--text)}
 <text class="small" x="718" y="1050">Nothing is written back and nothing locks it there.</text>
 
 <rect class="planned" x="1130" y="930" width="240" height="150" rx="3"/>
-<text class="eyebrow amber-t" x="1148" y="954">PLANNED · NOT DECIDED</text>
+<text class="eyebrow amber-t" x="1148" y="954">OPTIONAL · IMPLEMENTED</text>
 <text class="h3" x="1148" y="976" font-size="14">Settlement program</text>
-<text class="small" x="1148" y="996">Preferred: a devnet program</text>
-<text class="small" x="1148" y="1014">locks the accounts while the</text>
-<text class="small" x="1148" y="1032">rollup uses them, then moves</text>
-<text class="small" x="1148" y="1050">the final lamports between</text>
-<text class="small" x="1148" y="1068">them at settlement.</text>
+<text class="small" x="1148" y="996">A local validator can prove</text>
+<text class="small" x="1148" y="1014">commits, a rollup transfer,</text>
+<text class="small" x="1148" y="1032">exits and refusals. The</text>
+<text class="small" x="1148" y="1050">program holds committed SOL</text>
+<text class="small" x="1148" y="1068">in a treasury PDA.</text>
 
 <!-- Legend -->
 <path class="edge" d="M40 1130H76"/>
 <text class="small" x="84" y="1134">implemented</text>
 <path class="edge-planned" d="M178 1130H214"/>
-<text class="small" x="222" y="1134">planned</text>
+<text class="small" x="222" y="1134">optional settlement</text>
 <path class="edge-check" d="M296 1130H332"/>
 <text class="small" x="340" y="1134">run by cargo xtask, not by the server</text>
 <text class="small" x="1400" y="1134" text-anchor="end">Labels use the names in rollup_core/src and rollup_client/src.</text>

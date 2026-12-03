@@ -49,7 +49,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::{
     rollupdb::{AccountBalance, ExecutionStatus, RollupDB, TransactionReceipt},
-    settle::SettlementStatus,
+    settle::{SettlementClient, SettlementStatus},
 };
 
 // Solana Mainnet parameters (Solana 1.0, Agave 4.4.1). Limits that a crate exports
@@ -127,6 +127,10 @@ pub(crate) enum SequencerMessage {
         /// `Err` carries the reason the cluster could not be asked for the account.
         reply: oneshot::Sender<Result<Option<AccountBalance>, String>>,
     },
+    Exit {
+        address: Pubkey,
+        reply: oneshot::Sender<Result<Signature, String>>,
+    },
 }
 
 /// Why a submission never reached a receipt. None of these charge a fee.
@@ -182,6 +186,7 @@ pub(crate) struct Sequencer {
     reserved_account_keys: HashSet<Pubkey>,
     processor: TransactionBatchProcessor<RollupForkGraph>,
     environment: TransactionProcessingEnvironment,
+    settlement: Option<SettlementClient>,
     // The SVM program cache holds only a Weak reference to this graph.
     _fork_graph: Arc<RwLock<RollupForkGraph>>,
 }
@@ -204,7 +209,7 @@ impl Sequencer {
     // https://github.com/anza-xyz/agave/blob/v4.4.1/syscalls/src/lib.rs#L314
     // Agave: `Bank::do_load_and_execute_transactions` builds the environment per batch
     // https://github.com/anza-xyz/agave/blob/v4.4.1/runtime/src/bank.rs#L4276
-    pub fn new(db: RollupDB) -> Result<Self> {
+    pub fn new(db: RollupDB, settlement: Option<SettlementClient>) -> Result<Self> {
         let mut feature_set = FeatureSet::all_enabled();
         for feature_id in &MAINNET_INACTIVE_FEATURES {
             feature_set.deactivate(feature_id);
@@ -246,6 +251,7 @@ impl Sequencer {
             processor,
             environment,
             _fork_graph: fork_graph,
+            settlement,
         })
     }
 
@@ -306,14 +312,33 @@ impl Sequencer {
                     let _ = reply.send(self.db.transaction(&signature));
                 }
                 SequencerMessage::Balance { address, reply } => {
-                    let balance = match self.db.pull([&address]) {
+                    let balance = match self.db.pull([&address], self.settlement.as_ref()) {
                         Ok(()) => Ok(self.db.balance(&address)),
                         Err(error) => Err(format!("{error:#}")),
                     };
                     let _ = reply.send(balance);
                 }
+                SequencerMessage::Exit { address, reply } => {
+                    let result = self.exit(address).map_err(|error| format!("{error:#}"));
+                    let _ = reply.send(result);
+                }
             }
         }
+    }
+
+    fn exit(&mut self, address: Pubkey) -> Result<Signature> {
+        let settlement = self
+            .settlement
+            .as_ref()
+            .ok_or_else(|| anyhow!("settlement is not configured"))?;
+        let balance = self
+            .db
+            .balance(&address)
+            .ok_or_else(|| anyhow!("account is not active in the rollup"))?
+            .lamports;
+        let signature = settlement.exit(address, balance)?;
+        self.db.remove_account(&address);
+        Ok(signature)
     }
 
     // Agave: `BlockhashQueue::register_hash`, a bank adds the hash of each finished block
@@ -345,7 +370,9 @@ impl Sequencer {
     fn execute(&mut self, wire_transaction: &[u8]) -> Result<TransactionReceipt, SubmissionError> {
         let transaction = self.decode(wire_transaction)?;
         let transaction = self.validate(transaction)?;
-        self.load(transaction.message().account_keys().iter())?;
+        let message = transaction.message();
+        self.load(message.account_keys().iter())?;
+        self.ensure_committed(message)?;
         let checked = self.budget(&transaction)?;
         let processed = self.process(&transaction, checked)?;
 
@@ -469,8 +496,24 @@ impl Sequencer {
         addresses: impl IntoIterator<Item = &'a Pubkey>,
     ) -> Result<(), SubmissionError> {
         self.db
-            .pull(addresses)
+            .pull(addresses, self.settlement.as_ref())
             .map_err(|error| SubmissionError::ClusterUnavailable(format!("{error:#}")))
+    }
+
+    /// With settlement configured, every writable account must have committed lamports.
+    /// Otherwise the rollup could move a balance that nothing backs on the cluster.
+    fn ensure_committed(&self, message: &SanitizedMessage) -> Result<(), SubmissionError> {
+        if self.settlement.is_none() {
+            return Ok(());
+        }
+        for (index, address) in message.account_keys().iter().enumerate() {
+            if message.is_writable(index) && !self.db.is_committed(address) {
+                return Err(SubmissionError::Rejected(format!(
+                    "account {address} has not committed lamports"
+                )));
+            }
+        }
+        Ok(())
     }
 
     // Phase 4, budget: compute limits and the fee, derived as a validator derives them.
@@ -616,7 +659,11 @@ impl Sequencer {
             error: outcome.as_ref().err().map(ToString::to_string),
             fee: processed.fee_details().total_fee(),
             compute_units_consumed: processed.executed_units(),
-            settlement: SettlementStatus::NotConfigured,
+            settlement: self
+                .settlement
+                .as_ref()
+                .map(SettlementClient::status)
+                .unwrap_or(SettlementStatus::NotConfigured),
             sol_transaction: BASE64_STANDARD.encode(wire_transaction),
         };
 

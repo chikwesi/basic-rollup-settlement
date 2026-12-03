@@ -9,6 +9,7 @@ use std::{
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use solana_account::{AccountSharedData, ReadableAccount, WritableAccount};
+use solana_commitment_config::CommitmentConfig;
 use solana_pubkey::Pubkey;
 use solana_rpc_client::rpc_client::RpcClient;
 use solana_sdk_ids::{native_loader, system_program};
@@ -16,7 +17,7 @@ use solana_signature::Signature;
 use solana_svm_callback::{InvokeContextCallback, TransactionProcessingCallback};
 use solana_transaction::versioned::TransactionVersion;
 
-use crate::settle::SettlementStatus;
+use crate::settle::{SettlementClient, SettlementStatus};
 
 /// How long one cluster request may take before the submission is refused.
 const CLUSTER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -71,23 +72,37 @@ pub(crate) struct RollupDB {
     transactions: HashMap<Signature, TransactionReceipt>,
     /// The Solana cluster that accounts are pulled from on first use, when configured.
     cluster: Option<RpcClient>,
+    /// Remote settlement accounts are exposed locally as System accounts so the
+    /// existing SVM transfer path can execute against their committed balance.
+    settlement_program: Option<Pubkey>,
     /// Addresses the rollup has taken ownership of. They are never pulled again, so a
     /// cluster balance cannot come back after the rollup spent or removed it.
     resolved: HashSet<Pubkey>,
+    /// Addresses whose lamports were committed to the settlement program when pulled.
+    /// With settlement configured, only these accounts may take part in a transaction.
+    committed: HashSet<Pubkey>,
 }
 
 impl RollupDB {
     /// Starts with the System program alone. Every other account comes from genesis or
     /// from the cluster at `cluster_url`.
-    pub fn new(cluster_url: Option<&str>) -> Self {
+    pub fn new(cluster_url: Option<&str>, settlement_program: Option<Pubkey>) -> Self {
         let mut system = AccountSharedData::empty(1, &native_loader::id());
         system.set_executable(true);
 
         Self {
             accounts: HashMap::from([(system_program::id(), system)]),
             transactions: HashMap::new(),
-            cluster: cluster_url.map(|url| RpcClient::new_with_timeout(url, CLUSTER_TIMEOUT)),
+            cluster: cluster_url.map(|url| {
+                RpcClient::new_with_timeout_and_commitment(
+                    url,
+                    CLUSTER_TIMEOUT,
+                    CommitmentConfig::confirmed(),
+                )
+            }),
+            settlement_program,
             resolved: HashSet::from([system_program::id()]),
+            committed: HashSet::new(),
         }
     }
 
@@ -128,7 +143,11 @@ impl RollupDB {
 
     /// Copies the accounts the rollup has not seen yet from the cluster, as they are at
     /// this moment. From then on the rollup reads and changes only its own copy.
-    pub fn pull<'a>(&mut self, addresses: impl IntoIterator<Item = &'a Pubkey>) -> Result<()> {
+    pub fn pull<'a>(
+        &mut self,
+        addresses: impl IntoIterator<Item = &'a Pubkey>,
+        settlement: Option<&SettlementClient>,
+    ) -> Result<()> {
         let Some(cluster) = &self.cluster else {
             return Ok(());
         };
@@ -149,12 +168,25 @@ impl RollupDB {
         for (address, account) in unseen.into_iter().zip(pulled) {
             // An address without an account on the cluster is resolved too: it is new.
             if let Some(account) = account {
-                self.accounts.insert(address, account.into());
+                let mut account: AccountSharedData = account.into();
+                if self.settlement_program == Some(*account.owner()) {
+                    let amount = settlement
+                        .ok_or_else(|| anyhow::anyhow!("settlement client is not configured"))?
+                        .commitment_amount(address)?;
+                    account.set_lamports(amount);
+                    account.set_owner(system_program::id());
+                    self.committed.insert(address);
+                }
+                self.accounts.insert(address, account);
             }
             self.resolved.insert(address);
         }
 
         Ok(())
+    }
+
+    pub fn is_committed(&self, address: &Pubkey) -> bool {
+        self.committed.contains(address)
     }
 
     pub fn transaction(&self, signature: &Signature) -> Option<TransactionReceipt> {
@@ -166,6 +198,11 @@ impl RollupDB {
             address: address.to_string(),
             lamports: account.lamports(),
         })
+    }
+
+    pub fn remove_account(&mut self, address: &Pubkey) {
+        self.accounts.remove(address);
+        self.resolved.insert(*address);
     }
 
     // Agave: `Accounts::store_accounts`, writes a committed batch to the accounts database

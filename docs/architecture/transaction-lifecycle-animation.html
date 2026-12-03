@@ -317,12 +317,12 @@ h1{font-size:clamp(28px,4vw,38px);line-height:1.15;letter-spacing:-.5px;font-wei
   <g id="settle-field" data-p><rect x="946" y="362" width="214" height="32" rx="3"/><text class="mono" x="956" y="383" font-size="11.5">settlement: <tspan class="acc">"not_configured"</tspan></text></g>
   <g id="settle-planned">
     <rect class="planned-box" x="946" y="406" width="214" height="120" rx="3"/>
-    <text class="t-eye amb" x="958" y="426">PLANNED · NOT DECIDED</text>
-    <text x="958" y="446" font-size="11">Preferred: a devnet program</text>
-    <text x="958" y="462" font-size="11">locks the accounts while the</text>
-    <text x="958" y="478" font-size="11">rollup uses them, then moves</text>
-    <text x="958" y="494" font-size="11">the final lamports between</text>
-    <text x="958" y="510" font-size="11">them at settlement.</text>
+    <text class="t-eye amb" x="958" y="426">OPTIONAL · IMPLEMENTED</text>
+    <text x="958" y="446" font-size="11">A devnet program holds</text>
+    <text x="958" y="462" font-size="11">committed lamports in a</text>
+    <text x="958" y="478" font-size="11">treasury; only committed</text>
+    <text x="958" y="494" font-size="11">accounts may transact and an</text>
+    <text x="958" y="510" font-size="11">exit can pay the final balance.</text>
   </g>
 </g>
 
@@ -334,7 +334,7 @@ h1{font-size:clamp(28px,4vw,38px);line-height:1.15;letter-spacing:-.5px;font-wei
   <text class="t-title" x="44" y="606">Solana cluster (L1)</text>
   <text class="t-sub" x="44" y="626">ROLLUP_CLUSTER_URL · devnet, Mainnet or a local validator</text>
   <g id="l1-pull" class="dock"><text class="mono acc" x="732" y="606" font-size="11">getMultipleAccounts</text><text class="muted" x="732" y="625" font-size="10.5">each unseen account, once · implemented</text></g>
-  <g id="l1-settle" class="dock"><text class="amb" x="992" y="606" font-size="11.5" font-weight="600">settlement program</text><text class="amb" x="992" y="625" font-size="10.5">planned · not decided</text></g>
+  <g id="l1-settle" class="dock"><text class="amb" x="992" y="606" font-size="11.5" font-weight="600">settlement program</text><text class="amb" x="992" y="625" font-size="10.5">optional · trusted sequencer</text></g>
 </g>
 
 <g id="packet"><rect x="0" y="-10" width="60" height="20" rx="10"/><text x="30" y="4" text-anchor="middle"></text></g>
@@ -368,7 +368,7 @@ h1{font-size:clamp(28px,4vw,38px);line-height:1.15;letter-spacing:-.5px;font-wei
   <nav aria-label="Steps"><ol class="timeline" id="timeline"></ol></nav>
 
   <footer class="notes">
-    <div class="legend"><span><i></i>implemented</span><span><i class="planned"></i>planned, mechanism not decided (settlement)</span></div>
+    <div class="legend"><span><i></i>implemented</span><span><i class="planned"></i>optional settlement (configured or not)</span></div>
     <p>Every number comes from the repository's <code>README.md</code> or source. Balances are shown as the changes the tests assert: payer <code>10000000000 − 100000000 − 5000</code>, recipient <code>+100000000</code>.</p>
     <p>The scenario: <code>ROLLUP_GENESIS</code> funds the payer and <code>ROLLUP_CLUSTER_URL</code> is set, so the unseen recipient is pulled from the cluster. Without a cluster URL the load phase does nothing.</p>
   </footer>
@@ -512,12 +512,12 @@ h1{font-size:clamp(28px,4vw,38px);line-height:1.15;letter-spacing:-.5px;font-wei
       seq: ['SequencerMessage::Transaction', 'read only'], detail: ['RollupDB transactions: lookup by signature', 'Reads see only fully committed state.']
     },
     {
-      label: 'Settlement', planned: true, kicker: 'Settlement boundary · planned', title: 'Settlement is not configured yet',
-      body: 'Every receipt reports settlement: "not_configured"; no settlement program, escrow or bridge exists yet. Settlement is planned and its mechanism is not decided. The preferred direction is a devnet program that takes control of the accounts while the rollup uses them, locking them on the cluster, and moves the final lamports between them at settlement. Until then nothing is written back or locked on the cluster, so pulled lamports can still be spent there.',
+      label: 'Settlement', planned: true, kicker: 'Settlement boundary · optional', title: 'Settlement is configured or off',
+      body: 'Without settlement every receipt reports settlement: "not_configured" and pulled lamports can still be spent on the cluster. With ROLLUP_SETTLEMENT_PROGRAM_ID and its credentials set, receipts report settlement: "configured"; committed wallets are pulled with their committed balance, only committed accounts may transact, and POST /exit pays the final local balance from the program treasury and returns the wallet to System ownership. This is trusted settlement: the sequencer, not a proof, supplies the final balance.',
       ref: 'settle.rs · SettlementStatus::NotConfigured',
-      limits: [['not_configured', 'settlement in every receipt'], ['planned', 'a devnet program locks the accounts during use and moves the final lamports at settlement'], ['not decided', 'the mechanism may still change']],
+      limits: [['not_configured', 'settlement in every receipt without configuration'], ['configured', 'committed wallets transact and POST /exit pays their final balance'], ['trusted', 'the sequencer supplies the final balance; there is no proof']],
       focus: ['n-settle', 'c-settle', 'c-settle-l1', 'settle-planned', 'l1-settle'],
-      moves: [mv('toSettle', 'SettlementStatus'), mv('settleToCluster', 'planned', 'amber')],
+      moves: [mv('toSettle', 'SettlementStatus'), mv('settleToCluster', 'optional', 'amber')],
       then: [['on', 'settle-field']],
       seq: ['', ''], detail: ['Waiting for the next SequencerMessage', '']
     }

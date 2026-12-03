@@ -12,6 +12,7 @@ use crate::sequencer::{SequencerMessage, SubmissionError};
 
 pub(crate) struct Frontend {
     pub sequencer: mpsc::Sender<SequencerMessage>,
+    pub settlement_configured: bool,
 }
 
 #[derive(Deserialize)]
@@ -24,6 +25,11 @@ pub(crate) struct RollupTransaction {
     // Base64 of the serialized transaction, the form Solana's `sendTransaction` takes.
     // The legacy `sender` label is accepted as extra JSON, never used as authentication.
     sol_transaction: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ExitRequest {
+    address: String,
 }
 
 pub(crate) async fn submit_transaction(
@@ -126,8 +132,36 @@ pub(crate) async fn get_latest_blockhash(
     Ok(HttpResponse::Ok().json(json!({"blockhash": blockhash.to_string()})))
 }
 
-pub(crate) async fn health() -> HttpResponse {
-    HttpResponse::Ok().json(
-        json!({"status": "ok", "application": "sol_transfer", "settlement": "not_configured"}),
-    )
+pub(crate) async fn exit(
+    body: web::Json<ExitRequest>,
+    frontend: web::Data<Frontend>,
+) -> actix_web::Result<HttpResponse> {
+    let Ok(address) = Pubkey::from_str(&body.address) else {
+        return Ok(HttpResponse::BadRequest().json(json!({"error": "invalid account address"})));
+    };
+    let (reply, response) = oneshot::channel();
+    frontend
+        .sequencer
+        .send(SequencerMessage::Exit { address, reply })
+        .await
+        .map_err(|_| error::ErrorServiceUnavailable("sequencer unavailable"))?;
+    match response
+        .await
+        .map_err(|_| error::ErrorServiceUnavailable("sequencer stopped"))?
+    {
+        Ok(signature) => Ok(HttpResponse::Ok().json(json!({
+            "address": address.to_string(),
+            "signature": signature.to_string(),
+            "settlement": "exited"
+        }))),
+        Err(reason) => Ok(HttpResponse::UnprocessableEntity().json(json!({"error": reason}))),
+    }
+}
+
+pub(crate) async fn health(frontend: web::Data<Frontend>) -> HttpResponse {
+    HttpResponse::Ok().json(json!({
+        "status": "ok",
+        "application": "sol_transfer",
+        "settlement": if frontend.settlement_configured { "configured" } else { "not_configured" }
+    }))
 }

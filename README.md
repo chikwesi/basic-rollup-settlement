@@ -6,12 +6,15 @@ client signs and submits transfers. No other service is required.
 
 The application is native SOL transfers: it accepts legacy, v0 and v1 transactions
 containing only System `Transfer` instructions. It is not a general
-program-execution platform. Settlement on a Solana cluster is not built: it is the
-[settlement challenge](#settlement-challenge).
+program-execution platform. Trusted settlement is available when a cluster and
+settlement credentials are configured.
 
 ## Requirements
 
-- Rust 1.98.1 or newer. Nothing else: no Solana CLI and no validator.
+- Rust 1.98.1 or newer. The normal rollup and its tests need nothing else: no Solana
+  CLI and no validator.
+- `cargo xtask settlement` additionally needs the Solana CLI, including
+  `solana-test-validator` and `cargo build-sbf`.
 
 ## Run
 
@@ -81,9 +84,54 @@ ROLLUP_CLUSTER_URL=https://api.devnet.solana.com cargo run -p rollup_core --lock
 An account is pulled once. From then on the rollup reads and changes only its own
 copy, so later changes on the cluster are not seen. With a cluster configured,
 `ROLLUP_GENESIS` is optional, and a genesis account takes precedence over the
-cluster's copy. Nothing is written back to the cluster and nothing locks the
-account there: until settlement exists, the same lamports can still be spent on the
-cluster.
+cluster's copy. Without settlement, nothing is written back to the cluster and
+nothing locks the account there, so the same lamports can still be spent on the
+cluster. With settlement configured, only accounts whose balances were committed to
+the settlement program may take part in a transaction.
+
+### Trusted settlement
+
+The Anchor settlement program lives in `programs/settlement_program/`. It stores the
+sequencer key in a config PDA and committed SOL in a treasury PDA. A wallet commits
+by signing a System `Assign` to the program followed by `commit`; the program moves
+the wallet's spendable lamports into the treasury and leaves its zero-data rent
+reserve in place.
+
+Build the program with:
+
+```sh
+cargo build-sbf --manifest-path programs/settlement_program/Cargo.toml
+```
+
+Initialize and commit wallets with the client:
+
+```sh
+cargo run -p rollup_client -- initialize-settlement FEE_PAYER.json SEQUENCER_ADDRESS PROGRAM_ID RPC_URL
+cargo run -p rollup_client -- commit-settlement WALLET.json FEE_PAYER.json PROGRAM_ID RPC_URL
+```
+
+Run the server with `ROLLUP_CLUSTER_URL`, `ROLLUP_SETTLEMENT_PROGRAM_ID`,
+`ROLLUP_SETTLEMENT_SEQUENCER_KEYPAIR`, and
+`ROLLUP_SETTLEMENT_FEE_PAYER_KEYPAIR`. Then request an exit with:
+
+```sh
+curl -X POST http://127.0.0.1:8080/exit \
+  -H 'content-type: application/json' \
+  -d '{"address":"WALLET_ADDRESS"}'
+```
+
+The sequencer reads the wallet's final local balance, releases that amount from the
+treasury on top of the rent reserve that stayed at the address, and returns the wallet
+to System ownership. The fee payer pays the cluster transaction fee; the rollup's own
+transfer fee stays in the treasury. Every writable
+account in a rollup transaction must have committed lamports; a transfer from or to an
+uncommitted wallet is refused with HTTP 422. This is trusted settlement: the program
+checks authorization and treasury solvency but cannot independently prove the
+sequencer's balance matches the rollup's in-memory state. A restart does not recover
+local receipts or transfers.
+
+The nine design decisions, their trade-offs and the known limits are in
+[docs/settlement-decisions.md](docs/settlement-decisions.md).
 
 ## Run the tests
 
@@ -107,6 +155,7 @@ The parts can be run on their own:
 | --- | --- | --- |
 | `cargo test --workspace --locked` | The tests alone | Nothing else |
 | `cargo xtask smoke` | Runs the real server and client: two identical transfers, exact balances, clean shutdown. Report in `target/verification/cli/` | Nothing else |
+| `cargo xtask settlement` | Loads the Anchor program into a local validator, commits two wallets, transfers in the rollup, refuses an uncommitted transfer, an uncommitted exit and an unauthorized exit, then exits both wallets and checks every fee. Report in `target/verification/settlement/` | Solana CLI, `cargo build-sbf` |
 | `cargo xtask mainnet` | Compares the rent rate and the inactive features in `sequencer.rs` with Mainnet | Network |
 | `cargo xtask live` | Starts the rollup on a real cluster and checks that a pulled account matches it. `ROLLUP_TEST_CLUSTER_URL` selects the cluster, default devnet | Network |
 
@@ -175,14 +224,16 @@ with Mainnet and fails when either has changed.
 - No ComputeBudget program. Legacy and v0 transactions run with the default limits;
   v1 states its own.
 - Fees are removed from the paying account without being burned or paid to a leader.
-- No settlement. Receipts report `settlement: "not_configured"`.
+- Settlement is optional. Receipts report `settlement: "not_configured"` without
+  configuration and `settlement: "configured"` when it is enabled.
 
 ## Settlement challenge
 
-Settlement is left open as an exercise: design and build the on-chain program and
-the rollup code that commit lamports on the cluster and let a wallet leave with its
-rollup balance. The task, the cluster rules to build on and the decisions to make
-are in [docs/settlement-challenge.md](docs/settlement-challenge.md).
+The settlement challenge is implemented in this repository. The task, the cluster
+rules and the questions are in
+[docs/settlement-challenge.md](docs/settlement-challenge.md), and the answers are in
+[docs/settlement-decisions.md](docs/settlement-decisions.md). The proof is
+`cargo xtask settlement`.
 
 ## HTTP API
 
@@ -193,6 +244,7 @@ are in [docs/settlement-challenge.md](docs/settlement-challenge.md).
 | `GET /get_account/{address}` | Base58 public key | `address`, `lamports` (pulled from the cluster if unseen) |
 | `POST /submit_transaction` | `{"sol_transaction": "<base64 serialized transaction>"}` | Execution receipt |
 | `POST /get_transaction` | `{"get_tx": "<transaction signature>"}` | Stored execution receipt |
+| `POST /exit` | `{"address": "<committed wallet>"}` | Confirmed settlement signature |
 
 `sol_transaction` is the base64 of the serialized transaction, the same bytes
 Solana's `sendTransaction` takes. Receipts are looked up by the first transaction

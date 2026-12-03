@@ -1,6 +1,16 @@
 [workspace]
-members = ["rollup_core", "rollup_client", "xtask"]
+members = ["rollup_core", "rollup_client", "programs/settlement_program", "xtask"]
 resolver = "2"
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+
+[profile.release.build-override]
+opt-level = 3
+incremental = false
+codegen-units = 1
 
 [workspace.dependencies]
 anyhow = "1.0"
@@ -8,6 +18,7 @@ base64 = "0.22"
 reqwest = { version = "0.12", features = ["json"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+solana-commitment-config = "3.1"
 solana-hash = { version = "4.6", features = ["serde"] }
 solana-instruction = { version = "4.0", features = ["bincode"] }
 solana-keypair = "4.0"
@@ -18,3 +29,4 @@ solana-signer = "4.0"
 solana-system-interface = { version = "3.3", features = ["bincode"] }
 solana-transaction = { version = "5.1", features = ["serde", "verify", "wincode"] }
 wincode = "0.6"
+anchor-lang = "1.1.2"

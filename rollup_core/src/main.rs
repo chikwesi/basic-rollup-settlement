@@ -4,7 +4,9 @@ use actix_web::{web, App, HttpServer};
 use anyhow::{anyhow, ensure, Context, Result};
 use tokio::sync::mpsc;
 
-use crate::{frontend::Frontend, rollupdb::RollupDB, sequencer::Sequencer};
+use crate::{
+    frontend::Frontend, rollupdb::RollupDB, sequencer::Sequencer, settle::SettlementClient,
+};
 
 mod frontend;
 mod rollupdb;
@@ -23,13 +25,25 @@ async fn main() -> Result<()> {
     );
     let bind = env::var("ROLLUP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
 
-    let mut db = RollupDB::new(cluster_url.as_deref());
+    ensure!(
+        cluster_url.is_some() || env::var_os("ROLLUP_SETTLEMENT_PROGRAM_ID").is_none(),
+        "settlement requires ROLLUP_CLUSTER_URL"
+    );
+    let settlement = match cluster_url.as_deref() {
+        Some(url) => SettlementClient::from_env(url)?,
+        None => None,
+    };
+    let settlement_program = settlement.as_ref().map(|client| client.program_id);
+    let mut db = RollupDB::new(cluster_url.as_deref(), settlement_program);
     if let Some(genesis) = &genesis {
         db.load_genesis(Path::new(genesis))?;
     }
-    let sequencer = Sequencer::new(db)?;
+    let sequencer = Sequencer::new(db, settlement)?;
     let (sender, receiver) = mpsc::channel(128);
-    let frontend = web::Data::new(Frontend { sequencer: sender });
+    let frontend = web::Data::new(Frontend {
+        sequencer: sender,
+        settlement_configured: settlement_program.is_some(),
+    });
     let server = HttpServer::new(move || {
         App::new()
             .app_data(frontend.clone())
@@ -51,6 +65,7 @@ async fn main() -> Result<()> {
                 "/submit_transaction",
                 web::post().to(frontend::submit_transaction),
             )
+            .route("/exit", web::post().to(frontend::exit))
     })
     .bind(&bind)
     .with_context(|| format!("binding HTTP server to {bind}"))?;
@@ -62,8 +77,13 @@ async fn main() -> Result<()> {
         .spawn(move || sequencer.run(receiver))?;
     log::info!(
         "SOL-transfer demo listening at http://{bind}; in-memory state, accounts pulled from {}, \
-         L1 settlement not configured",
-        cluster_url.as_deref().unwrap_or("genesis only")
+         L1 settlement {}",
+        cluster_url.as_deref().unwrap_or("genesis only"),
+        if settlement_program.is_some() {
+            "configured"
+        } else {
+            "not configured"
+        }
     );
     let result = server.run().await;
     worker
